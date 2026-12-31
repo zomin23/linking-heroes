@@ -1,25 +1,24 @@
 import {
-  Color, DirectionalLight, HemisphereLight, InstancedMesh, Matrix4, MeshBasicMaterial, OctahedronGeometry, PerspectiveCamera, Plane, Raycaster,
-  Scene, Vector2, Vector3, WebGLRenderer, type Mesh,
+  Color, InstancedMesh, Matrix4, MeshBasicMaterial, PerspectiveCamera, Plane, PlaneGeometry, Raycaster, Scene, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 import type { HeroId } from '../core/heroes.ts';
-import { heroById, type Run } from '../core/run.ts';
-import { Club, DanceFloor, DARK_FLOOR, cellPosition, floorMarker, type FloorState } from './dance-floor.ts';
-import { poseHero, poseZombie } from './dances.ts';
-import { HERO_LOOKS, heroModel } from './hero-models.ts';
-import { Character } from './rig.ts';
+import type { Run } from '../core/run.ts';
+import { BoardFloor, EMPTY_FLOOR, cellPosition, type FloorState } from './board-floor.ts';
+import { Character } from './character.ts';
+import { Club } from './club.ts';
+import type { Model, ModelId } from './models.ts';
+import { HERO_COLORS } from './pixels.ts';
+import { lights } from './portraits.ts';
 import { Tweens, easeInOut, easeOut } from './tweens.ts';
-import { discoZombieModel } from './zombie-model.ts';
 
 export type Zone = { left: number; top: number; width: number; height: number };
 
-const HERO_SCALE = 1.04;
-const ZOMBIE_SCALE = 1;
+/** One frame of the characters' 12 fps animations. */
+const FRAME = 1 / 12;
 /** Steep enough that the back rows are easy to reach, low enough to see faces. */
-const CAMERA_ANGLE = 1.02;
+const CAMERA_ANGLE = 0.95;
 const SPARKS = 60;
 
-type HeroActor = { character: Character; state: 'idle' | 'run' | 'spent'; marker: Mesh; ring: Mesh };
 type Spark = { position: Vector3; velocity: Vector3; life: number };
 
 /** The 3D scene. It shows what it's told to and knows nothing about the rules. */
@@ -31,12 +30,12 @@ export class World {
   private readonly renderer: WebGLRenderer;
   private readonly scene = new Scene();
   private readonly camera = new PerspectiveCamera(28, 1, 1, 80);
-  private readonly floor = new DanceFloor();
+  private readonly floor = new BoardFloor();
   private readonly club = new Club();
-  private readonly heroes = new Map<HeroId, HeroActor>();
+  private readonly heroes = new Map<HeroId, Character>();
   private readonly zombies = new Map<number, Character>();
   private readonly sparks: Spark[] = [];
-  private readonly sparkMesh = new InstancedMesh(new OctahedronGeometry(0.07), new MeshBasicMaterial(), SPARKS);
+  private readonly sparkMesh = new InstancedMesh(new PlaneGeometry(0.11, 0.11), new MeshBasicMaterial(), SPARKS);
   private zone: Zone = { left: 0, top: 0, width: 1, height: 1 };
   private size = 4;
   private shake = 0;
@@ -44,12 +43,10 @@ export class World {
   private last = 0;
   private stage = 0;
 
-  constructor(private readonly canvas: HTMLCanvasElement) {
+  constructor(private readonly canvas: HTMLCanvasElement, private readonly models: Record<ModelId, Model>) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true });
-    this.scene.background = new Color('#1d1138');
-    const sun = new DirectionalLight('#fff4e6', 2.1);
-    sun.position.set(-2.5, 6, 5);
-    this.scene.add(new HemisphereLight('#ffffff', '#a08cff', 1.5), sun, this.floor.group, this.club.group, this.sparkMesh);
+    this.scene.background = new Color('#17112b');
+    this.scene.add(...lights(), this.floor.group, this.club.group, this.sparkMesh);
     this.sparkMesh.frustumCulled = false;
     this.sparkMesh.count = 0;
     requestAnimationFrame(this.frame);
@@ -69,7 +66,7 @@ export class World {
     const { clientWidth: width, clientHeight: height } = this.canvas;
     if (!width || !height) return;
     const half = size / 2 + 0.1;
-    const corners = [[-half, 0, half], [half, 0, half], [-half, 0, -half], [half, 0, -half], [-half + 0.5, 1.15, -half + 0.5], [half - 0.5, 1.15, -half + 0.5]];
+    const corners = [[-half, 0, half], [half, 0, half], [-half, 0, -half], [half, 0, -half], [-half + 0.6, 1.25, -half + 0.2], [half - 0.6, 1.25, -half + 0.2]];
     camera.aspect = width / height;
     camera.clearViewOffset();
     const measure = (distance: number) => {
@@ -97,56 +94,51 @@ export class World {
   }
 
   /** Brings the scene in line with a freshly dealt board. New arrivals drop in, everyone else hops to their tile. */
-  async deal(run: Run) {
+  async deal(run: Run, floor: FloorState = EMPTY_FLOOR) {
     const { board } = run;
     if (this.size !== board.size) this.size = board.size;
     this.floor.resize(this.size);
     this.club.resize(this.size);
     this.fitCamera();
-    this.light(DARK_FLOOR);
+    this.light(floor);
 
     if (run.stage !== this.stage) {
-      for (const zombie of this.zombies.values()) this.scene.remove(zombie.root);
+      for (const zombie of this.zombies.values()) this.remove(zombie);
       this.zombies.clear();
       this.stage = run.stage;
     }
-    for (const [id, actor] of this.heroes) {
-      if (run.party.some(hero => hero.id === id && hero.hp > 0)) continue;
-      this.scene.remove(actor.character.root, actor.marker, actor.ring);
+    for (const [id, hero] of this.heroes) {
+      if (run.party.some(member => member.id === id && member.hp > 0)) continue;
+      this.remove(hero);
       this.heroes.delete(id);
     }
 
     const moves: Promise<void>[] = [];
     for (const lane of board.lanes) {
-      if (heroById(run, lane.hero).hp <= 0) continue;
-      let actor = this.heroes.get(lane.hero);
-      const isNew = !actor;
-      if (!actor) {
-        const { color, sides } = HERO_LOOKS[lane.hero];
-        actor = { character: new Character(heroModel(lane.hero), HERO_SCALE), state: 'idle', marker: floorMarker(color, sides, false), ring: floorMarker(color, sides, true) };
-        this.heroes.set(lane.hero, actor);
-        this.scene.add(actor.character.root, actor.marker, actor.ring);
-      }
-      actor.state = 'idle';
-      actor.character.model.rotation.y = 0;
-      for (const [mesh, cell] of [[actor.marker, lane.start], [actor.ring, lane.goal]] as const) {
-        const { x, z } = cellPosition(cell, this.size);
-        mesh.position.set(x, mesh.position.y, z);
-        mesh.visible = true;
-      }
-      moves.push(isNew ? this.dropIn(actor.character, lane.start) : this.hop(actor.character, lane.start, 0.4, 0.7));
+      const hero = this.heroes.get(lane.hero);
+      if (hero) {
+        hero.loop('idle');
+        hero.model.rotation.y = 0;
+        moves.push(this.hop(hero, lane.start, 0.4, 0.6));
+      } else moves.push(this.dropIn(this.add(this.heroes, lane.hero, lane.hero), lane.start));
     }
     for (const [cell, id] of board.enemies) {
       const zombie = this.zombies.get(id);
-      if (zombie) moves.push(this.hop(zombie, cell, 0.4, 0.5));
-      else {
-        const arrival = new Character(discoZombieModel(), ZOMBIE_SCALE);
-        this.zombies.set(id, arrival);
-        this.scene.add(arrival.root);
-        moves.push(this.dropIn(arrival, cell));
-      }
+      moves.push(zombie ? this.hop(zombie, cell, 0.4, 0.5) : this.dropIn(this.add(this.zombies, id, run.enemies[id].kind), cell));
     }
     await Promise.all(moves);
+  }
+
+  private add<Id>(group: Map<Id, Character>, id: Id, model: ModelId) {
+    const character = new Character(this.models[model]);
+    group.set(id, character);
+    this.scene.add(character.root);
+    return character;
+  }
+
+  private remove(character: Character) {
+    this.scene.remove(character.root);
+    character.dispose();
   }
 
   private dropIn(character: Character, cell: number) {
@@ -167,71 +159,75 @@ export class World {
   }
 
   light(state: FloorState) {
-    this.floor.state = state;
+    this.floor.show(state);
   }
 
   async walk(id: HeroId, route: readonly number[]) {
-    const actor = this.heroes.get(id)!;
-    const { model } = actor.character;
-    actor.state = 'run';
-    actor.marker.visible = false;
+    const hero = this.heroes.get(id)!;
+    hero.loop('run');
     for (let i = 1; i < route.length; i++) {
-      const from = cellPosition(route[i - 1], this.size), to = cellPosition(route[i], this.size);
-      model.rotation.y = Math.atan2(to.x - from.x, to.z - from.z);
-      await this.hop(actor.character, route[i], 0.12, 0.14);
+      this.face(hero, cellPosition(route[i], this.size));
+      await this.hop(hero, route[i], 0.15, 0);
     }
-    model.rotation.y = 0;
-    actor.ring.visible = false;
-    actor.state = 'spent';
+    hero.loop('spent');
   }
 
-  /** The attack lands: the area flashes and every target reels, or falls apart. */
-  async strikeEnemies(hits: readonly { enemy: number; lethal: boolean }[], color: string) {
-    this.shake = hits.length ? 0.09 : 0.03;
-    const flash = this.tweens.run(0.3, t => { this.floor.flash = 1 - t; });
+  private face({ model, root }: Character, { x, z }: { x: number; z: number }) {
+    model.rotation.y = Math.atan2(x - root.position.x, z - root.position.z);
+  }
+
+  /** The hero swings, the area flashes, and every target reels or goes down. */
+  async attack(id: HeroId, hits: readonly { enemy: number; lethal: boolean }[], onImpact: () => void) {
+    const hero = this.heroes.get(id)!;
+    hero.once('attack');
+    await this.tweens.wait(FRAME * 3.5);
+    onImpact();
+    this.shake = hits.length ? 0.09 : 0.02;
+    const flash = this.tweens.run(0.3, t => this.floor.flash(1 - t));
     await Promise.all([flash, ...hits.map(async ({ enemy, lethal }) => {
       const zombie = this.zombies.get(enemy)!;
-      this.burst(zombie.root.position, color, lethal ? 14 : 6);
-      await this.reel(zombie);
+      this.burst(zombie.root.position, HERO_COLORS[id], lethal ? 14 : 6);
+      await this.reel(zombie, lethal);
       if (!lethal) return;
-      await this.tweens.run(0.35, t => {
-        zombie.model.rotation.y = t * 9;
-        zombie.body.position.y = t * 0.9;
-        zombie.root.scale.setScalar(Math.max(0.01, 1 - t));
-      }, easeInOut);
+      await this.vanish(zombie);
+      this.remove(zombie);
       this.zombies.delete(enemy);
-      this.scene.remove(zombie.root);
     })]);
+    hero.model.rotation.y = 0;
   }
 
-  private async reel(character: Character) {
+  private async reel(character: Character, lethal: boolean) {
     character.flash(true);
-    await this.tweens.run(0.22, t => {
-      if (t > 0.35) character.flash(false);
-      const squash = Math.sin(t * Math.PI);
-      character.root.scale.set(1 + squash * 0.25, 1 - squash * 0.3, 1 + squash * 0.25);
-    });
-    character.root.scale.setScalar(1);
+    character.once(lethal ? 'down' : 'hurt', lethal);
+    await this.tweens.wait(FRAME);
+    character.flash(false);
+    await this.tweens.wait(FRAME * (lethal ? 6 : 3));
   }
 
-  /** A zombie dances into its target and back. */
-  async strikeHero(enemy: number, id: HeroId, lethal: boolean) {
-    const zombie = this.zombies.get(enemy)!, hero = this.heroes.get(id)!.character;
-    const home = zombie.root.position.clone(), goal = hero.root.position.clone().lerp(home, 0.3 / Math.max(0.3, hero.root.position.distanceTo(home)));
+  /** Blinks out, like any good arcade enemy. */
+  private async vanish({ root }: Character) {
+    await this.tweens.run(FRAME * 6, t => { root.visible = Math.floor(t * 6) % 2 === 1; });
+    root.visible = false;
+  }
+
+  /** A zombie lunges at its target, then goes back to dancing on its own tile. */
+  async strikeHero(enemy: number, id: HeroId, lethal: boolean, onImpact: () => void) {
+    const zombie = this.zombies.get(enemy)!, hero = this.heroes.get(id)!;
+    const home = zombie.root.position.clone(), target = hero.root.position;
+    const goal = target.clone().lerp(home, Math.min(1, 0.5 / target.distanceTo(home)));
     const move = (from: Vector3, to: Vector3) => (t: number) => {
       zombie.root.position.lerpVectors(from, to, t);
-      zombie.body.position.y = Math.sin(t * Math.PI) * 0.45;
+      zombie.body.position.y = Math.sin(t * Math.PI) * 0.4;
     };
-    await this.tweens.run(0.2, move(home, goal), easeInOut);
+    this.face(zombie, target);
+    zombie.once('attack');
+    await this.tweens.run(FRAME * 3, move(home, goal), easeInOut);
+    onImpact();
     this.shake = 0.07;
-    this.burst(hero.root.position, '#ff5f7a', 6);
-    await Promise.all([this.reel(hero), this.tweens.run(0.22, move(goal, home), easeOut)]);
-    if (lethal) {
-      await this.tweens.run(0.4, t => {
-        hero.model.rotation.x = -t * 1.4;
-        hero.root.scale.setScalar(Math.max(0.01, 1 - Math.max(0, t - 0.5) * 2));
-      }, easeOut);
-    }
+    this.burst(target, '#ff4040', 6);
+    await this.reel(hero, lethal);
+    zombie.model.rotation.y = 0;
+    await Promise.all([this.tweens.run(0.2, move(goal, home), easeOut), lethal && this.vanish(hero)]);
   }
 
   private burst(at: Vector3, color: string, count: number) {
@@ -251,7 +247,7 @@ export class World {
       spark.life = Math.max(0, spark.life - delta * 1.8);
       spark.velocity.y -= 9 * delta;
       spark.position.addScaledVector(spark.velocity, delta);
-      this.sparkMesh.setMatrixAt(i, matrix.makeScale(spark.life, spark.life * 1.6, spark.life).setPosition(spark.position));
+      this.sparkMesh.setMatrixAt(i, matrix.makeRotationX(-0.9).scale(new Vector3(spark.life, spark.life, 1)).setPosition(spark.position));
     });
     this.sparkMesh.count = this.sparks.length;
     this.sparkMesh.instanceMatrix.needsUpdate = true;
@@ -270,9 +266,9 @@ export class World {
 
   /** The hero whose figure is under a screen point. Figures are taller than their tile, so people grab the body too. */
   heroAt(x: number, y: number): HeroId | undefined {
-    for (const [id, { character }] of this.heroes) {
-      const head = this.toScreen(character.root.position.clone().setY(1)), feet = this.toScreen(character.root.position.clone());
-      if (y > head.y && y < feet.y && Math.abs(x - feet.x) < (feet.y - head.y) * 0.45) return id;
+    for (const [id, character] of this.heroes) {
+      const head = this.toScreen(character.root.position.clone().add(new Vector3(0, 1.2, -0.38))), feet = this.toScreen(character.root.position.clone());
+      if (y > head.y && y < feet.y && Math.abs(x - feet.x) < (feet.y - head.y) * 0.35) return id;
     }
   }
 
@@ -280,12 +276,12 @@ export class World {
     const zombie = this.zombies.get(id);
     if (!zombie) return;
     const point = zombie.root.position.clone();
-    return this.toScreen(spot === 'feet' ? point.add(new Vector3(0, 0, 0.36)) : point.add(new Vector3(0, 1.1, -0.45)));
+    return this.toScreen(spot === 'feet' ? point.add(new Vector3(0, 0, 0.4)) : point.add(new Vector3(0, 1.3, -0.45)));
   }
 
   heroScreen(id: HeroId) {
-    const actor = this.heroes.get(id);
-    return actor && this.toScreen(actor.character.root.position.clone().add(new Vector3(0, 1.1, -0.45)));
+    const hero = this.heroes.get(id);
+    return hero && this.toScreen(hero.root.position.clone().add(new Vector3(0, 1.3, -0.45)));
   }
 
   private frame = (now: number) => {
@@ -294,12 +290,7 @@ export class World {
     this.last = now;
     this.time += delta;
     this.tweens.update(delta);
-    for (const { character, state, ring } of this.heroes.values()) {
-      poseHero(character, this.time, state);
-      ring.scale.setScalar(1 + Math.sin(this.time * 4) * 0.06);
-    }
-    for (const zombie of this.zombies.values()) poseZombie(zombie, this.time);
-    this.floor.update(this.time);
+    for (const character of [...this.heroes.values(), ...this.zombies.values()]) character.update(delta);
     this.club.update(this.time);
     this.updateSparks(delta);
     this.shake = Math.max(0, this.shake - delta * 0.35);

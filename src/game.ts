@@ -1,7 +1,8 @@
 import { canReachGoal, extendRoute, isComplete, startRoute, type Lane } from './core/board.ts';
 import { counterAttack, createRun, playRoute, previewRoute, takeRecruit, takeReward, type Run } from './core/run.ts';
-import { DARK_FLOOR, type FloorState } from './scene/dance-floor.ts';
-import { HERO_LOOKS } from './scene/hero-models.ts';
+import type { HeroId } from './core/heroes.ts';
+import type { FloorState } from './scene/board-floor.ts';
+import type { Model, ModelId } from './scene/models.ts';
 import { takePortraits } from './scene/portraits.ts';
 import { World } from './scene/world.ts';
 import { Hud } from './ui/hud.ts';
@@ -20,11 +21,11 @@ export class Game {
   /** True while something is animating, so input waits. */
   private busy = true;
 
-  constructor(root: HTMLElement) {
+  constructor(root: HTMLElement, models: Record<ModelId, Model>) {
     const canvas = document.createElement('canvas');
     root.append(canvas);
-    const portraits = takePortraits();
-    this.world = new World(canvas);
+    const portraits = takePortraits(models);
+    this.world = new World(canvas, models);
     this.hud = new Hud(root, portraits);
     this.screens = new Screens(root, portraits);
     this.world.onFrame = () => this.hud.follow(this.world);
@@ -38,21 +39,21 @@ export class Game {
 
     this.hud.update(this.run);
     layout();
-    void this.world.deal(this.run);
+    void this.world.deal(this.run, this.floorState());
     this.screens.title(loadBest(), () => void this.beginStage());
   }
 
   private async restart() {
     this.run = createRun(newSeed());
     this.hud.update(this.run);
-    await this.world.deal(this.run);
+    await this.world.deal(this.run, this.floorState());
     await this.beginStage();
   }
 
   private async beginStage() {
     this.hud.update(this.run);
     this.hud.banner(`Stage ${this.run.stage}`);
-    if (this.run.stage === 1) this.hud.hint('Drag from Rill to the matching ring');
+    if (this.run.stage === 1) this.hud.hint('Drag Rill to the matching symbol');
     this.busy = false;
   }
 
@@ -107,16 +108,18 @@ export class Game {
 
   private refresh() {
     const preview = this.lane && previewRoute(this.run, this.lane);
-    this.world.light(this.floorState(this.lane, preview?.area));
+    this.world.light(this.floorState(this.lane, preview));
     this.hud.update(this.run, this.lane?.hero, preview);
   }
 
-  private floorState(lane?: Lane, area: ReadonlySet<number> = new Set()): FloorState {
-    const spent = new Map<number, string>();
-    for (const other of this.run.board.lanes) {
-      if (other.spent && other !== lane) for (const cell of other.route) spent.set(cell, HERO_LOOKS[other.hero].color);
-    }
-    return lane ? { route: lane.route, area, color: HERO_LOOKS[lane.hero].color, spent } : { ...DARK_FLOOR, spent };
+  private floorState(lane?: Lane, preview?: ReturnType<typeof previewRoute>): FloorState {
+    const { board } = this.run;
+    const spent = new Map<number, HeroId>();
+    for (const other of board.lanes) if (other.spent && other !== lane) for (const cell of other.route) spent.set(cell, other.hero);
+    if (!lane || !preview) return { markers: board.lanes, spent };
+    const hit = new Set(preview.hits.map(({ enemy }) => enemy));
+    const targets = [...board.enemies].filter(([, id]) => hit.has(id)).map(([cell]) => cell);
+    return { markers: board.lanes, spent, active: { hero: lane.hero, route: lane.route, area: preview.area, targets } };
   }
 
   // Playing it out --------------------------------------------------------
@@ -125,16 +128,18 @@ export class Game {
     this.busy = true;
     this.hud.hint();
     const { run, world, hud } = this;
-    const { color } = HERO_LOOKS[lane.hero];
-    const { area } = previewRoute(run, lane);
+    const preview = previewRoute(run, lane);
+    const lit = this.floorState(lane, preview);
+    world.light(lit);
     hud.update(run, lane.hero);
     await world.walk(lane.hero, lane.route);
     const hits = playRoute(run, lane) ?? [];
-    for (const hit of hits) hud.popEnemy(world, hit.enemy, hit.lethal ? 'KO!' : `-${hit.damage}`);
-    if (!hits.length) hud.popHero(world, lane.hero, 'Miss');
-    world.light(this.floorState(lane, area));
-    hud.update(run);
-    await world.strikeEnemies(hits, color);
+    world.light(lit);
+    await world.attack(lane.hero, hits, () => {
+      for (const hit of hits) hud.popEnemy(world, hit.enemy, hit.lethal ? 'KO!' : `-${hit.damage}`);
+      if (!hits.length) hud.popHero(world, lane.hero, 'Miss');
+      hud.update(run);
+    });
     world.light(this.floorState());
 
     if (run.phase === 'counter') await this.counter();
@@ -148,16 +153,15 @@ export class Game {
     await world.tweens.wait(0.25);
     const shown = new Map(run.party.map(hero => [hero.id, hero.hp]));
     for (const { enemy, hero, damage, lethal } of counterAttack(run)) {
-      const strike = world.strikeHero(enemy, hero, lethal);
-      await world.tweens.wait(0.2);
-      shown.set(hero, shown.get(hero)! - damage);
-      hud.updateParty(run, shown);
-      hud.popHero(world, hero, `-${damage}`);
-      await strike;
+      await world.strikeHero(enemy, hero, lethal, () => {
+        shown.set(hero, shown.get(hero)! - damage);
+        hud.updateParty(run, shown);
+        hud.popHero(world, hero, `-${damage}`);
+      });
     }
     if (run.phase !== 'battle') return;
     hud.update(run);
-    await world.deal(run);
+    await world.deal(run, this.floorState());
   }
 
   private async clearStage() {
@@ -175,7 +179,7 @@ export class Game {
 
   private async nextStage() {
     this.hud.update(this.run);
-    await this.world.deal(this.run);
+    await this.world.deal(this.run, this.floorState());
     await this.beginStage();
   }
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { BALANCE } from '../src/core/balance.ts';
 import { canReachGoal, createBoard, cutOffBy, extendRoute, isComplete, startRoute, type Board } from '../src/core/board.ts';
 import { attackArea } from '../src/core/patterns.ts';
 import { createRandom } from '../src/core/random.ts';
@@ -16,11 +17,12 @@ const smallBoard = (): Board => ({
 
 describe('board', () => {
   it('always gives every hero a way to their ring and places every enemy', () => {
-    for (let seed = 0; seed < 300; seed++) {
-      for (const [size, heroes] of [[4, ['rill']], [5, ['rill', 'nim']], [6, ['rill', 'nim', 'moss']]] as const) {
-        const board = createBoard(size, [...heroes], [0, 1, 2, 3, 4], createRandom(seed));
+    for (let seed = 0; seed < 1500; seed++) {
+      for (const heroes of [['rill'], ['rill', 'nim'], ['rill', 'nim', 'moss']] as const) {
+        const enemies = Array.from({ length: 1 + seed % 5 }, (_, id) => id);
+        const board = createBoard(BALANCE.boardSize[heroes.length - 1], [...heroes], enemies, createRandom(seed));
         expect(board.lanes.every(lane => canReachGoal(board, lane))).toBe(true);
-        expect(board.enemies.size).toBe(5);
+        expect(board.enemies.size).toBe(enemies.length);
         const markers = board.lanes.flatMap(lane => [lane.start, lane.goal]);
         expect(new Set(markers).size).toBe(markers.length);
         expect(markers.some(cell => board.enemies.has(cell))).toBe(false);
@@ -130,6 +132,6 @@ describe('run', () => {
     takeRecruit(run, 0);
     expect(run).toMatchObject({ phase: 'battle', stage: 3 });
     expect(run.party).toHaveLength(2);
-    expect(run.board.size).toBe(5);
+    expect(run.board.size).toBe(4);
   });
 });

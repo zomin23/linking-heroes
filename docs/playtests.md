@@ -1,5 +1,20 @@
 # Playtests
 
+## v0.2: Pixel anime
+
+**Changed:** human-proportioned characters made in Blender, with pixel textures and frame-by-frame animation. Boards are 3×3, 4×4 and 5×5 for one, two and three heroes. The board is dark and neutral, so hero colors stand out, and every hero has a symbol as well as a color.
+
+**Questions**
+
+1. Is this the style? What about the faces, the outfits, the ink outlines, and the smooth menus next to pixel characters?
+2. Does the animation feel right at 12 frames per second, or should it be choppier or smoother?
+3. Can you tell route, attack area and targets apart at a glance?
+4. Are the smaller boards the right size, or too cramped with three heroes?
+
+**Notes**
+
+_None yet._
+
 ## v0.1: Disco zombies
 
 **In it:** linking routes, four heroes with different attack patterns, disco zombies that strike back, a reward after every stage, a recruit after stages 2, 5, 8 and so on, boards growing from 4×4 to 6×6, endless stages.
@@ -16,4 +31,7 @@
 
 **Notes**
 
-_None yet._
+- Proportions should be more human, textures pixelated, animations like sprites.
+- The zombie is a placeholder. It should just follow the shared style.
+- Drawing routes is comfortable, but the boards are too big for the number of characters.
+- Color coding on the board isn't visible enough.

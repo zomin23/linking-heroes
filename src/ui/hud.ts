@@ -1,7 +1,7 @@
 import { canReachGoal } from '../core/board.ts';
-import { HEROES, type HeroId } from '../core/heroes.ts';
+import { HEROES, HERO_IDS, type HeroId } from '../core/heroes.ts';
 import type { Hit, Run } from '../core/run.ts';
-import { HERO_LOOKS } from '../scene/hero-models.ts';
+import { HERO_COLORS, glyphUrl } from '../scene/pixels.ts';
 import type { World, Zone } from '../scene/world.ts';
 import { element } from './dom.ts';
 
@@ -15,6 +15,7 @@ export class Hud {
   private readonly labels = element('div', 'labels');
   private readonly party = element('div', 'party');
   private readonly top = element('header', 'top');
+  private readonly glyphs = Object.fromEntries(HERO_IDS.map(id => [id, glyphUrl(id)])) as Record<HeroId, string>;
   private readonly enemyLabels = new Map<number, EnemyLabel>();
   private readonly warnings = new Map<HeroId, HTMLElement>();
 
@@ -46,7 +47,7 @@ export class Hud {
       const lane = run.board.lanes.find(l => l.hero === hero.id);
       const stuck = run.phase === 'battle' && lane && !lane.spent && !canReachGoal(run.board, lane);
       const card = element('div', 'card');
-      card.style.setProperty('--hero', HERO_LOOKS[hero.id].color);
+      card.style.setProperty('--hero', HERO_COLORS[hero.id]);
       card.dataset.state = hp <= 0 ? 'down' : cutOff.includes(hero.id) || stuck ? 'blocked' : active === hero.id ? 'active' : lane?.spent ? 'spent' : 'ready';
       const portrait = element('img');
       portrait.src = this.portraits[hero.id];
@@ -56,7 +57,10 @@ export class Hud {
       fill.style.width = `${hp / hero.maxHp * 100}%`;
       bar.append(fill, element('span', '', `${hp}/${hero.maxHp}`));
       info.append(element('b', '', HEROES[hero.id].name), bar);
-      card.append(portrait, info, element('span', 'power', `${hero.damage}`));
+      const glyph = element('img', 'glyph');
+      glyph.src = this.glyphs[hero.id];
+      glyph.alt = '';
+      card.append(portrait, glyph, info, element('span', 'power', `${hero.damage}`));
       return card;
     }));
   }

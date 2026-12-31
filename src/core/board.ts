@@ -13,7 +13,8 @@ export type Board = { size: number; lanes: Lane[]; /** Cell → enemy id. */ ene
 export function createBoard(size: number, heroes: HeroId[], enemies: number[], random: Random): Board {
   const length = Math.max(4, Math.ceil(enemies.length / heroes.length) + 2);
   const lengths = heroes.map(() => length + Math.floor(random() * 2));
-  const routes = placeRoutes(size, lengths, random);
+  // Longer routes add variety, but on a crowded board only the minimum may fit.
+  const routes = placeRoutes(size, lengths, random) ?? placeRoutes(size, heroes.map(() => length), random);
   if (!routes) throw new Error(`No room for ${heroes.length} heroes on a ${size}×${size} board`);
 
   const spots = shuffled(routes.flatMap(route => route.slice(1, -1)), random);

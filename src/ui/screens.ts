@@ -1,7 +1,7 @@
 import { HEROES, type HeroId } from '../core/heroes.ts';
 import { describeReward, type Reward } from '../core/rewards.ts';
 import type { Run } from '../core/run.ts';
-import { HERO_LOOKS } from '../scene/hero-models.ts';
+import { HERO_COLORS } from '../scene/pixels.ts';
 import { element } from './dom.ts';
 
 const REWARD_ICONS: Record<Reward['kind'], string> = { heal: '🍔', damage: '🔊', health: '💖', solo: '🌟', revive: '🎤' };
@@ -36,7 +36,7 @@ export class Screens {
       const icon = element('img', 'icon');
       icon.src = this.portraits[id];
       icon.alt = '';
-      return { title: name, text: `${patternText}. ${health} HP, ${damage} damage.`, icon, color: HERO_LOOKS[id].color };
+      return { title: name, text: `${patternText}. ${health} HP, ${damage} damage.`, icon, color: HERO_COLORS[id] };
     }), choose);
   }
 

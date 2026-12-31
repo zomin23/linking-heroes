@@ -3,7 +3,7 @@ export const BALANCE = {
   startingHero: 'rill',
   maxParty: 3,
   /** Board edge length for 1, 2 and 3 standing heroes. */
-  boardSize: [4, 5, 6],
+  boardSize: [3, 4, 5],
 
   /** A hero can join after clearing stages 2, 5, 8... */
   isRecruitStage: (stage: number) => stage % 3 === 2,

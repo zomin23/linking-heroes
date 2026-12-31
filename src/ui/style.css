@@ -18,7 +18,7 @@ html, body {
   margin: 0;
   overflow: hidden;
   overscroll-behavior: none;
-  background: #1d1138;
+  background: #17112b;
   color: var(--paper);
 }
 
@@ -34,6 +34,8 @@ html, body {
 
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
 b, h1, h2, button { font-weight: 800; }
+
+.loading { padding: 40vh 30px 0; text-align: center; }
 
 /* Top ------------------------------------------------------------------ */
 .top {
@@ -85,7 +87,7 @@ b, h1, h2, button { font-weight: 800; }
 
 .enemy { display: flex; align-items: center; }
 .enemy .bar { width: 44px; margin-left: -5px; }
-.enemy .bar i:not(.loss) { background: var(--pink); }
+.enemy .bar i:not(.loss) { background: #ff4040; }
 .attack {
   z-index: 1;
   min-width: 20px;
@@ -174,6 +176,8 @@ b, h1, h2, button { font-weight: 800; }
   transition: transform .15s, background .15s;
 }
 .card img { position: absolute; left: 0; bottom: 20px; width: 60px; height: 60px; }
+.card img, .choice img { image-rendering: pixelated; }
+.card img.glyph { left: -9px; top: -9px; width: 24px; height: 24px; }
 .card-info { flex: 1; min-width: 0; }
 .card-info b { display: block; padding: 0 0 5px 50px; font-size: 14px; }
 .power {
@@ -208,10 +212,10 @@ b, h1, h2, button { font-weight: 800; }
   justify-content: center;
   gap: 18px;
   padding: 20px;
-  background: #1d1138b8;
+  background: #120d22c4;
   text-align: center;
 }
-.screen[data-kind=title] { justify-content: space-between; padding-block: 11vh 16vh; background: linear-gradient(#1d1138e6, #1d113800 45%, #1d1138f2 80%); }
+.screen[data-kind=title] { justify-content: space-between; padding-block: 11vh 16vh; background: linear-gradient(#120d22e6, #120d2200 45%, #120d22f2 80%); }
 .screen p { margin: 0; }
 .screen h2 { margin: 0; font-size: 28px; }
 .logo { margin: 0; font-size: clamp(52px, 17vw, 88px); line-height: .86; transform: rotate(-4deg); }
