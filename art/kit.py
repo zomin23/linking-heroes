@@ -7,7 +7,11 @@ import bpy
 import bmesh
 from mathutils import Euler, Matrix, Vector
 
-ATLAS = 160
+ATLAS = 192
+FACE_SIZE = (96, 44)
+INK_LINE, HAIR_INK, FRINGE_INK = 0.011, 0.007, 0.0035
+# The face texture is a strip of these, top to bottom. The game slides it to change expression.
+EXPRESSIONS = ("open", "blink", "fierce", "done")
 FPS = 12
 INK = "1c1030"
 
@@ -23,6 +27,9 @@ BONES = {  # name: (head, tail, parent)
     "spine": ((0, 0, WAIST), (0, 0, CHEST), "hips"),
     "chest": ((0, 0, CHEST), (0, 0, NECK), "spine"),
     "head": ((0, 0, NECK), (0, 0, 1.7), "chest"),
+    # These trail behind the body on their own: see animate().
+    "hair": ((0, 0.07, 1.68), (0, 0.12, 1.4), "head"),
+    "cloth": ((0, 0.07, 1.39), (0, 0.12, 1.1), "chest"),
 }
 for side, sign in (("L", 1), ("R", -1)):
     flip = lambda v: (v[0] * sign, v[1], v[2])
@@ -87,36 +94,39 @@ class Region:
                 level += (BAYER[y % 4][x % 4] / 16 - 0.5) * 0.45
                 self.dot(x, y, tones[max(0, min(3, round(level)))])
 
-    def strands(self, base):
-        tones = ramp(base)
-        for x in range(self.w):
-            seed = (x * 7 + x // 3 * 5) % 8
-            for y in range(self.h):
-                level = 2 if seed > 2 else 1
-                if self.h * 0.22 < y - (x % 3) * 0.7 < self.h * 0.45 and seed != 1:
+    def strands(self, base, tip=None, shine=(0.2, 0.36)):
+        """Hair: clean clumps with a jagged band of shine, fading into the tip color."""
+        for y in range(self.h):
+            t = (y + 0.5) / self.h
+            for x in range(self.w):
+                fade = max(0.0, min(1.0, (t - 0.45) / 0.5 + (BAYER[y % 4][x % 4] / 16 - 0.5) * 0.3))
+                tones = ramp(mix(base, tip, round(fade * 3) / 3) if tip else base)
+                seed = (x * 5 + x // 4 * 3) % 9
+                level = 1 if seed == 0 else 2
+                if shine[0] < t - (x % 4) * 0.025 < shine[1] and seed != 0:
                     level = 3
-                if y > self.h * 0.75 and level:
-                    level -= 1
-                self.dot(x, y, tones[level])
+                color = mix(tones[3], "ffffff", 0.35) if level == 3 else tones[level]
+                self.dot(x, y, color)
 
 
 class Atlas:
-    def __init__(self):
-        self.pixels = [[(255, 0, 255)] * ATLAS for _ in range(ATLAS)]
+    def __init__(self, width=ATLAS, height=ATLAS):
+        self.width, self.height = width, height
+        self.pixels = [[(255, 0, 255)] * width for _ in range(height)]
         self.x = self.y = self.shelf = 0
 
     def region(self, w, h):
         w, h = max(2, round(w)), max(2, round(h))
-        if self.x + w > ATLAS:
+        if self.x + w > self.width:
             self.x, self.y, self.shelf = 0, self.y + self.shelf, 0
-        assert self.y + h <= ATLAS, "atlas is full"
+        assert self.y + h <= self.height, "atlas is full"
         spot = Region(self, self.x, self.y, w, h)
         self.x += w
         self.shelf = max(self.shelf, h)
         return spot
 
     def image(self, name):
-        image = bpy.data.images.new(name, ATLAS, ATLAS)
+        image = bpy.data.images.new(name, self.width, self.height)
         flat = []
         for row in reversed(self.pixels):
             for r, g, b in row:
@@ -134,20 +144,24 @@ class Ring:
 
 
 class Model:
-    def __init__(self, name):
-        self.name = name
+    def __init__(self, name, size=1.0):
+        self.name, self.size = name, size
+        self.inks = []
         self.atlas = Atlas()
-        self.verts, self.weights, self.faces, self.uvs = [], [], [], []
+        self.face_atlas = Atlas(FACE_SIZE[0], FACE_SIZE[1] * len(EXPRESSIONS))
+        self.verts, self.weights, self.faces, self.uvs, self.materials = [], [], [], [], []
 
     # Parts ---------------------------------------------------------------
 
-    def loft(self, rings, sides, paint, density=52, size=None, by_height=False):
+    def loft(self, rings, sides, paint, density=52, size=None, by_height=False, face=False, ink=INK_LINE):
         """A closed tube through the rings, first ring at the top of its texture."""
+        first_face = len(self.faces)
         length = [0.0]
         for a, b in zip(rings, rings[1:]):
             length.append(length[-1] + (abs(a.at.z - b.at.z) if by_height else max((a.at - b.at).length, abs(a.rx - b.rx))))
         around = 2 * math.pi * max((r.rx + r.ry) / 2 for r in rings)
-        region = self.atlas.region(*(size or (max(4, around * density), max(2, length[-1] * density))))
+        atlas = self.face_atlas if face else self.atlas
+        region = atlas.region(*(size or (max(4, around * density), max(2, length[-1] * density))))
         paint(region)
         start = len(self.verts)
         for ring in rings:
@@ -155,10 +169,11 @@ class Model:
                 angle = ((s + 0.5) / sides - 0.5) * 2 * math.pi
                 self.verts.append(ring.at + ring.ex * (math.sin(angle) * ring.rx) - ring.ey * (math.cos(angle) * ring.ry))
                 self.weights.append(ring.weights)
+                self.inks.append(ink)
 
         def uv(s, r):
-            u = (region.x + 0.02 + (s + 0.5) / sides * (region.w - 0.04)) / ATLAS
-            v = 1 - (region.y + 0.02 + length[r] / max(1e-6, length[-1]) * (region.h - 0.04)) / ATLAS
+            u = (region.x + 0.02 + (s + 0.5) / sides * (region.w - 0.04)) / atlas.width
+            v = 1 - (region.y + 0.02 + length[r] / max(1e-6, length[-1]) * (region.h - 0.04)) / atlas.height
             return u, v
         for r in range(len(rings) - 1):
             for s in range(sides):
@@ -166,15 +181,18 @@ class Model:
                 a, b = start + r * sides, start + (r + 1) * sides
                 if s + 1 == sides:  # The seam: split so the texture wraps cleanly.
                     left, right = uv(s, r), uv(s, r + 1)
-                    edge = (region.x + region.w - 0.02) / ATLAS
+                    edge = (region.x + region.w - 0.02) / atlas.width
                     self._face([a + s, a + n, b + n, b + s], [left, (edge, left[1]), (edge, right[1]), right])
                 else:
                     self._face([a + s, a + n, b + n, b + s], [uv(s, r), uv(n, r), uv(n, r + 1), uv(s, r + 1)])
         for r in (0, len(rings) - 1):
             ids = [start + r * sides + s for s in range(sides)]
             self._face(ids, [uv(sides // 2, r)] * sides)
+        if face:
+            for i in range(first_face, len(self.faces)):
+                self.materials[i] = 1
 
-    def lock(self, points, width, thickness, color, bone="head", center=(0, 0.01, 1.58), sides=4):
+    def lock(self, points, width, thickness, color, bone="head", center=(0, 0.01, 1.58), sides=4, tip=None, ink=HAIR_INK, paint=None, blunt=False):
         """A tapering lock of hair (or horn, or ribbon) through the points."""
         points = [Vector(p) for p in points]
         rings = []
@@ -182,9 +200,12 @@ class Model:
             along = (points[min(i + 1, len(points) - 1)] - points[max(i - 1, 0)]).normalized()
             out = (point - Vector(center))
             out = (out - along * out.dot(along)).normalized()
-            taper = (1 - i / (len(points) - 1)) ** 0.7 if i else 0.85
+            share = i / (len(points) - 1)
+            taper = 0.8 + share if share < 0.2 else (1 - share) ** 0.62 * 1.1
+            if blunt:
+                taper = max(taper, 0.92)
             rings.append(Ring(point, max(0.004, width * taper), max(0.004, thickness * taper), bone, ex=along.cross(out), ey=-out))
-        self.loft(rings, sides, lambda t: t.strands(color), density=44)
+        self.loft(rings, sides, paint or (lambda t: t.strands(color, tip)), density=48, ink=ink)
 
     def plate(self, outline, at, thickness, color, bone="head", yaw=0.0):
         """A flat extruded shape facing forward."""
@@ -197,6 +218,7 @@ class Model:
             for x, z in outline:
                 self.verts.append(Vector(at) + turn @ Vector((x, depth, z)))
                 self.weights.append({bone: 1.0})
+                self.inks.append(INK_LINE * .7)
         self._face([start + i for i in range(n)], [spot] * n)
         self._face([start + n + i for i in range(n)], [spot] * n)
         for i in range(n):
@@ -206,28 +228,25 @@ class Model:
     def _face(self, ids, uvs):
         self.faces.append(ids)
         self.uvs.append(uvs)
+        self.materials.append(0)
 
     # Blender objects -----------------------------------------------------
 
-    def build(self, outline=0.011, head_scale=1.12):
+    def build(self, head_scale=1.17):
         # Slightly large heads keep faces readable from the board camera.
         for i, weights in enumerate(self.weights):
-            if "head" in weights:
+            if "head" in weights or "hair" in weights:
                 pivot = Vector((0, 0, 1.42))
                 self.verts[i] = pivot + (self.verts[i] - pivot) * head_scale
-        rig = make_rig(self.name)
-        image = self.atlas.image(self.name)
-        skin = bpy.data.materials.new("skin")
-        skin.use_nodes = True
-        nodes, links = skin.node_tree.nodes, skin.node_tree.links
-        texture = nodes.new("ShaderNodeTexImage")
-        texture.image, texture.interpolation = image, "Closest"
-        links.new(texture.outputs["Color"], nodes["Principled BSDF"].inputs["Base Color"])
-        body = self._object("body", skin, rig, 0)
-        self._object("ink", bpy.data.materials.new("ink"), rig, outline)
+        self.verts = [v * self.size for v in self.verts]
+        rig = make_rig(self.name, self.size)
+        skin = textured("skin", self.atlas.image(self.name))
+        face = textured("face", self.face_atlas.image(f"{self.name}-face"))
+        body = self._object("body", [skin, face], rig, False)
+        self._object("ink", [bpy.data.materials.new("ink")], rig, True)
         return rig, body
 
-    def _object(self, name, material, rig, inflate):
+    def _object(self, name, materials, rig, inflate):
         mesh = bpy.data.meshes.new(name)
         mesh.from_pydata(self.verts, [], self.faces)
         layer = mesh.uv_layers.new(name="uv")
@@ -236,15 +255,18 @@ class Model:
             for uv in uvs:
                 layer.data[loop].uv = uv
                 loop += 1
-        mesh.materials.append(material)
+        for material in materials:
+            mesh.materials.append(material)
+        if len(materials) > 1:
+            mesh.polygons.foreach_set("material_index", self.materials)
         bm = bmesh.new()
         bm.from_mesh(mesh)
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
         if inflate:  # An inside-out, slightly bigger copy: only its far side shows, as an ink line.
             bm.normal_update()
             normals = [v.normal.copy() for v in bm.verts]
-            for v, normal in zip(bm.verts, normals):
-                v.co += normal * inflate
+            for v, normal, ink in zip(bm.verts, normals, self.inks):
+                v.co += normal * ink
             bmesh.ops.reverse_faces(bm, faces=bm.faces)
         bm.to_mesh(mesh)
         bm.free()
@@ -260,7 +282,17 @@ class Model:
         return obj
 
 
-def make_rig(name):
+def textured(name, image):
+    material = bpy.data.materials.new(name)
+    material.use_nodes = True
+    nodes, links = material.node_tree.nodes, material.node_tree.links
+    texture = nodes.new("ShaderNodeTexImage")
+    texture.image, texture.interpolation = image, "Closest"
+    links.new(texture.outputs["Color"], nodes["Principled BSDF"].inputs["Base Color"])
+    return material
+
+
+def make_rig(name, size=1.0):
     armature = bpy.data.armatures.new(name)
     rig = bpy.data.objects.new(name, armature)
     bpy.context.collection.objects.link(rig)
@@ -268,7 +300,7 @@ def make_rig(name):
     bpy.ops.object.mode_set(mode="EDIT")
     for bone, (head, tail, parent) in BONES.items():
         edit = armature.edit_bones.new(bone)
-        edit.head, edit.tail = head, tail
+        edit.head, edit.tail = Vector(head) * size, Vector(tail) * size
         if parent:
             edit.parent = armature.edit_bones[parent]
     bpy.ops.object.mode_set(mode="OBJECT")
@@ -277,7 +309,25 @@ def make_rig(name):
     return rig
 
 
-def animate(rig, name, frames):
+def trailing(frames):
+    """Hair and cloth lag one pose behind the body, unless a pose sets them itself."""
+    result = []
+    for i, (hold, pose) in enumerate(frames):
+        before = frames[i - 1][1]
+        turn = lambda p: sum(p.get(b, (0, 0, 0))[2] for b in ("hips", "spine", "chest"))
+        lean = lambda p: sum(p.get(b, (0, 0, 0))[0] for b in ("hips", "spine", "chest"))
+        rise = pose.get("move", (0, 0, 0))[2] - before.get("move", (0, 0, 0))[2]
+        spin = (turn(before) - turn(pose) + 180) % 360 - 180
+        clamp = lambda v, most: max(-most, min(most, v))
+        # Hang from the body's lean, then swing with its movement.
+        x = clamp(-lean(pose) * 0.7 - rise * 160 + abs(spin) * 0.25, 48)
+        z = clamp(spin * 0.4, 40)
+        auto = {"hair": (x - pose.get("head", (0, 0, 0))[0] * 0.6, clamp(spin * 0.2, 16), z), "cloth": (max(-6, x * 1.1), clamp(spin * 0.2, 16), z)}
+        result.append((hold, {**auto, **pose}))
+    return result
+
+
+def animate(rig, name, frames, size=1.0):
     """frames: [(how many ticks it is held, {bone: (x, y, z) degrees, "move": (x, y, z)})].
 
     Angles are in the character's own axes: -x swings a limb forward, +x leans the body forward.
@@ -286,6 +336,7 @@ def animate(rig, name, frames):
     rig.animation_data_create()
     rig.animation_data.action = action
     tick = 0
+    frames = trailing(frames)
     for hold, pose in frames + [(1, frames[-1][1])]:
         for bone in rig.pose.bones:
             rest = bone.bone.matrix_local.to_3x3()
@@ -293,7 +344,7 @@ def animate(rig, name, frames):
             bone.rotation_quaternion = (rest.inverted() @ turn @ rest).to_quaternion()
             bone.keyframe_insert("rotation_quaternion", frame=tick)
         hips = rig.pose.bones["hips"]
-        hips.location = hips.bone.matrix_local.to_3x3().inverted() @ Vector(pose.get("move", (0, 0, 0)))
+        hips.location = hips.bone.matrix_local.to_3x3().inverted() @ Vector(pose.get("move", (0, 0, 0))) * size
         hips.keyframe_insert("location", frame=tick)
         tick += hold
     curves = [c for layer in action.layers for strip in layer.strips for bag in strip.channelbags for c in bag.fcurves]

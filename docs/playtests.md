@@ -1,5 +1,22 @@
 # Playtests
 
+## v0.3: Personalities
+
+**Changed:** new faces with bigger eyes and four expressions, a different hairstyle and fringe for each hero, a signature costume piece each, hair and cloth that trail behind, and personal idle, attack and done animations with their own slash effects. Menus and HUD are pixel-style.
+
+An outside art review compared the characters with current gacha games. Scores out of 10, before and after the main rework (some of its last notes were fixed afterwards and not scored again): faces 4 → 6, hair 4 → 6, costumes 5 → 7, idles 3 → 4, attacks 5 → 7, done poses 5 → 6, readability on a phone 4 → 5.
+
+**Questions**
+
+1. Are the faces there now? Which hero is closest, and which is furthest off?
+2. Do the personalities come through: eager Rill, bubbly Nim, sleepy Moss, aloof Sable?
+3. Are the slash effects too much, too little, or right?
+4. Is the pixel font comfortable to read?
+
+**Notes**
+
+_None yet._
+
 ## v0.2: Pixel anime
 
 **Changed:** human-proportioned characters made in Blender, with pixel textures and frame-by-frame animation. Boards are 3×3, 4×4 and 5×5 for one, two and three heroes. The board is dark and neutral, so hero colors stand out, and every hero has a symbol as well as a color.
@@ -13,7 +30,10 @@
 
 **Notes**
 
-_None yet._
+- Not quite the style yet: faces should be more modern anime.
+- Every hero needs their own idle, attack and done animations.
+- Menus should be pixel-style too.
+- 12 frames per second is right. Crowding wasn't an issue.
 
 ## v0.1: Disco zombies
 

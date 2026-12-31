@@ -9,6 +9,7 @@ import { Club } from './club.ts';
 import type { Model, ModelId } from './models.ts';
 import { HERO_COLORS } from './pixels.ts';
 import { lights } from './portraits.ts';
+import { slash } from './slashes.ts';
 import { Tweens, easeInOut, easeOut } from './tweens.ts';
 
 export type Zone = { left: number; top: number; width: number; height: number };
@@ -169,7 +170,7 @@ export class World {
       this.face(hero, cellPosition(route[i], this.size));
       await this.hop(hero, route[i], 0.15, 0);
     }
-    hero.loop('spent');
+    hero.loop('done');
   }
 
   private face({ model, root }: Character, { x, z }: { x: number; z: number }) {
@@ -179,12 +180,17 @@ export class World {
   /** The hero swings, the area flashes, and every target reels or goes down. */
   async attack(id: HeroId, hits: readonly { enemy: number; lethal: boolean }[], onImpact: () => void) {
     const hero = this.heroes.get(id)!;
+    // Swing towards the middle of whoever is being hit.
+    const targets = hits.map(({ enemy }) => this.zombies.get(enemy)!.root.position);
+    if (targets.length) this.face(hero, targets.reduce((sum, at) => sum.add(at), new Vector3()).divideScalar(targets.length));
     hero.once('attack');
-    await this.tweens.wait(FRAME * 3.5);
+    await this.tweens.wait(FRAME * 4);
     onImpact();
     this.shake = hits.length ? 0.09 : 0.02;
+    for (const at of targets) this.streak(hero.root.position, at, HERO_COLORS[id]);
     const flash = this.tweens.run(0.3, t => this.floor.flash(1 - t));
-    await Promise.all([flash, ...hits.map(async ({ enemy, lethal }) => {
+    const mark = slash(id, this.scene, hero.root.position, hero.model.rotation.y, this.tweens);
+    await Promise.all([flash, mark, ...hits.map(async ({ enemy, lethal }) => {
       const zombie = this.zombies.get(enemy)!;
       this.burst(zombie.root.position, HERO_COLORS[id], lethal ? 14 : 6);
       await this.reel(zombie, lethal);
@@ -228,6 +234,11 @@ export class World {
     await this.reel(hero, lethal);
     zombie.model.rotation.y = 0;
     await Promise.all([this.tweens.run(0.2, move(goal, home), easeOut), lethal && this.vanish(hero)]);
+  }
+
+  /** Sparks along the line to a target, so hits at a distance still connect. */
+  private streak(from: Vector3, to: Vector3, color: string) {
+    for (let t = 0.3; t < 1; t += 0.22) this.burst(from.clone().lerp(to, t), color, 2);
   }
 
   private burst(at: Vector3, color: string, count: number) {

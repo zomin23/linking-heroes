@@ -1,5 +1,4 @@
-import '@fontsource/m-plus-rounded-1c/latin-500.css';
-import '@fontsource/m-plus-rounded-1c/latin-800.css';
+import '@fontsource/jersey-10/latin-400.css';
 import './ui/style.css';
 import { Game } from './game.ts';
 import { loadModels } from './scene/models.ts';

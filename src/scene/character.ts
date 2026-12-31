@@ -1,11 +1,13 @@
-import { AnimationMixer, CircleGeometry, Group, LoopOnce, LoopRepeat, Mesh, MeshBasicMaterial, type AnimationAction, type Object3D } from 'three';
+import { AnimationMixer, CircleGeometry, Group, LoopOnce, LoopRepeat, Mesh, MeshBasicMaterial, type AnimationAction, type Object3D, type Texture } from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
-import { flashMaterial, type ClipName, type Model } from './models.ts';
+import { EXPRESSIONS, flashMaterial, type ClipName, type Expression, type Model } from './models.ts';
 
 /** Models are 1.7 units tall. */
 const SCALE = 0.74;
 /** Characters lean back a little so the high camera sees faces instead of haircuts. */
 const LEAN = -0.3;
+
+const FACES: Partial<Record<ClipName, Expression>> = { attack: 'fierce', hurt: 'blink', down: 'blink', done: 'done' };
 
 const shadowShape = new CircleGeometry(0.2, 8).rotateX(-Math.PI / 2);
 const shadowMaterial = new MeshBasicMaterial({ color: '#05030c', transparent: true, opacity: 0.5, depthWrite: false });
@@ -17,6 +19,10 @@ export class Character {
   readonly model: Object3D;
   private readonly mixer: AnimationMixer;
   private readonly skins: Mesh[] = [];
+  private readonly face: Texture;
+  private readonly faceMaterial: MeshBasicMaterial;
+  private faces: Mesh[] = [];
+  private blinkIn = 1 + Math.random() * 3;
   private current?: AnimationAction;
   private rest: ClipName = 'idle';
   private held = false;
@@ -24,7 +30,13 @@ export class Character {
   constructor(private readonly source: Model, lean = LEAN) {
     this.model = clone(source.scene);
     this.model.scale.setScalar(SCALE);
-    this.model.traverse(node => { if (node.name === 'skin') this.skins.push(node as Mesh); });
+    this.face = source.face.clone();
+    this.faceMaterial = new MeshBasicMaterial({ map: this.face });
+    this.model.traverse(node => {
+      if (node.name === 'skin') this.skins.push(node as Mesh);
+      if (node.name === 'face') this.faces.push(node as Mesh);
+    });
+    for (const mesh of this.faces) mesh.material = this.faceMaterial;
     this.body.rotation.x = lean;
     this.body.add(this.model);
     const shadow = new Mesh(shadowShape, shadowMaterial);
@@ -56,19 +68,37 @@ export class Character {
     if (action === this.current && action.isRunning()) return action;
     this.current?.stop();
     this.current = action;
+    this.show(FACES[name] ?? 'open');
     return action.reset().play();
+  }
+
+  private show(expression: Expression) {
+    this.face.offset.y = -EXPRESSIONS.indexOf(expression) / EXPRESSIONS.length;
+  }
+
+  /** Holds the first frame of a clip, for portraits. */
+  freeze(name: ClipName) {
+    this.loop(name);
+    this.mixer.setTime(0);
   }
 
   update(delta: number) {
     this.mixer.update(delta);
+    if (this.current?.getClip().name !== 'idle') return;
+    this.blinkIn -= delta;
+    if (this.blinkIn < -0.13) this.blinkIn = 1.5 + Math.random() * 3;
+    this.show(this.blinkIn < 0 ? 'blink' : 'open');
   }
 
   flash(on: boolean) {
     for (const mesh of this.skins) mesh.material = on ? flashMaterial : this.source.skin;
+    for (const mesh of this.faces) mesh.material = on ? flashMaterial : this.faceMaterial;
   }
 
   dispose() {
     this.mixer.stopAllAction();
     this.mixer.uncacheRoot(this.model);
+    this.face.dispose();
+    this.faceMaterial.dispose();
   }
 }

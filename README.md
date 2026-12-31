@@ -23,7 +23,7 @@ Every push to `main` is tested, built and published to GitHub Pages. The version
 ## Code
 
 - `src/core/`: the rules. No browser or graphics code, so they can be tested and simulated. Tuning numbers live in `balance.ts` and `heroes.ts`.
-- `src/scene/`: the 3D world, built with three.js. `board-floor.ts` draws the colored tiles, `character.ts` plays the animations.
+- `src/scene/`: the 3D world, built with three.js. `board-floor.ts` draws the colored tiles, `character.ts` plays the animations and changes expressions, `slashes.ts` draws the attack effects.
 - `src/assets/`: character models, generated from `art/`. Don't edit them by hand.
 - `art/`: Blender scripts for the characters: `kit.py` (modelling, pixel textures, skeleton), `characters.py` (looks) and `poses.py` (frame-by-frame animations).
 - `src/ui/`: HUD and menus.

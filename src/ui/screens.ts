@@ -1,10 +1,9 @@
 import { HEROES, type HeroId } from '../core/heroes.ts';
-import { describeReward, type Reward } from '../core/rewards.ts';
+import { describeReward } from '../core/rewards.ts';
 import type { Run } from '../core/run.ts';
 import { HERO_COLORS } from '../scene/pixels.ts';
 import { element } from './dom.ts';
-
-const REWARD_ICONS: Record<Reward['kind'], string> = { heal: '🍔', damage: '🔊', health: '💖', solo: '🌟', revive: '🎤' };
+import { rewardIcon } from './icons.ts';
 
 /** Full-screen moments between fights. */
 export class Screens {
@@ -26,14 +25,14 @@ export class Screens {
   rewards(run: Run, choose: (index: number) => void) {
     this.choices('Pick a reward', run.rewards.map(reward => {
       const { title, text } = describeReward(reward);
-      return { title, text, icon: element('span', 'icon', REWARD_ICONS[reward.kind]) };
+      return { title, text, icon: rewardIcon(reward.kind) };
     }), choose);
   }
 
   recruits(run: Run, choose: (index: number) => void) {
     this.choices('Someone wants to join', run.recruits.map(id => {
       const { name, patternText, health, damage } = HEROES[id];
-      const icon = element('img', 'icon');
+      const icon = element('img', 'portrait');
       icon.src = this.portraits[id];
       icon.alt = '';
       return { title: name, text: `${patternText}. ${health} HP, ${damage} damage.`, icon, color: HERO_COLORS[id] };
@@ -53,6 +52,7 @@ export class Screens {
       if (option.color) button.style.setProperty('--hero', option.color);
       const text = element('span', 'choice-text');
       text.append(element('b', '', option.title), element('span', '', option.text));
+      option.icon.classList.add('icon');
       button.append(option.icon, text);
       button.addEventListener('click', () => { this.hide(); choose(index); }, { once: true });
       list.append(button);

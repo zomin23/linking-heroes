@@ -14,6 +14,7 @@ export function takePortraits(models: Record<ModelId, Model>): Record<HeroId, st
   for (const id of HERO_IDS) {
     const scene = new Scene();
     const character = new Character(models[id], 0);
+    character.freeze('idle');
     scene.add(...lights(), character.root);
     renderer.render(scene, camera);
     portraits[id] = renderer.domElement.toDataURL();
