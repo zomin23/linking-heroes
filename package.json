@@ -1,0 +1,28 @@
+{
+  "name": "linking-heroes",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "vite --host",
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "npm run check && vite build",
+    "preview": "vite preview --host",
+    "simulate": "node --experimental-strip-types scripts/simulate.ts"
+  },
+  "dependencies": {
+    "@fontsource/m-plus-rounded-1c": "^6.0.1",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/three": "^0.188.0",
+    "typescript": "~5.9",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}
